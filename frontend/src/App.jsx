@@ -9,7 +9,16 @@ import { AppointmentsView, NotesView } from './components/Lists';
 import { CalendarIcon, LogoutIcon, NoteIcon, PlusIcon, SearchIcon } from './components/Icons';
 
 const STORAGE_KEY = 'za_password';
-const API_URL = import.meta.env.VITE_API_URL || '';
+const API_URL_STORAGE_KEY = 'za_api_url';
+
+function presetApiUrl() {
+  const fromWindow = typeof window !== 'undefined' && window.ZALO_APP_CONFIG && window.ZALO_APP_CONFIG.API_URL;
+  return String(fromWindow || import.meta.env.VITE_API_URL || '').trim();
+}
+
+function currentApiUrl() {
+  return presetApiUrl() || localStorage.getItem(API_URL_STORAGE_KEY) || '';
+}
 
 const TABS = [
   { id: 'appointments', label: 'Lịch hẹn', Icon: CalendarIcon },
@@ -29,7 +38,7 @@ export default function App({ fetchImpl }) {
   const [toast, setToast] = useState('');
 
   const api = useMemo(
-    () => createApi({ baseUrl: API_URL, getPassword: () => localStorage.getItem(STORAGE_KEY), ...(fetchImpl ? { fetch: fetchImpl } : {}) }),
+    () => createApi({ getBaseUrl: currentApiUrl, getPassword: () => localStorage.getItem(STORAGE_KEY), ...(fetchImpl ? { fetch: fetchImpl } : {}) }),
     [fetchImpl],
   );
 
@@ -65,13 +74,21 @@ export default function App({ fetchImpl }) {
   }, [password, reload]);
 
   useEffect(() => {
+    if (!password || fetchImpl || presetApiUrl()) return undefined;
+    void api.zaloTick().catch(() => {});
+    const timer = setInterval(() => { void api.zaloTick().catch(() => {}); }, 25000);
+    return () => clearInterval(timer);
+  }, [password, fetchImpl, api]);
+
+  useEffect(() => {
     if (!toast) return undefined;
     const t = setTimeout(() => setToast(''), 3500);
     return () => clearTimeout(t);
   }, [toast]);
 
-  async function handleLogin(candidate) {
+  async function handleLogin(candidate, customApiUrl = '') {
     localStorage.setItem(STORAGE_KEY, candidate);
+    if (customApiUrl) localStorage.setItem(API_URL_STORAGE_KEY, customApiUrl);
     try {
       await api.checkAuth();
       setLoading(true);
@@ -110,7 +127,15 @@ export default function App({ fetchImpl }) {
     }
   }
 
-  if (!password) return <LoginScreen onSubmit={handleLogin} />;
+  if (!password) {
+    return (
+      <LoginScreen
+        initialApiUrl={localStorage.getItem(API_URL_STORAGE_KEY) || ''}
+        hasPresetApiUrl={Boolean(presetApiUrl())}
+        onSubmit={handleLogin}
+      />
+    );
+  }
 
   const openAppointment = (item) => setEditing({ kind: 'appointment', item });
   const openNote = (item) => setEditing({ kind: 'note', item });

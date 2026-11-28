@@ -5,22 +5,32 @@ export class ApiError extends Error {
   }
 }
 
-export function createApi({ baseUrl = '', getPassword, fetch = globalThis.fetch.bind(globalThis) }) {
-  const root = baseUrl.replace(/\/$/, '');
+export function createApi({ baseUrl = '', getBaseUrl, getPassword, fetch = globalThis.fetch.bind(globalThis) }) {
+  const resolveRoot = () => String((getBaseUrl ? getBaseUrl() : baseUrl) || '').trim().replace(/\/$/, '');
 
   async function request(path, { method = 'GET', body } = {}) {
-    const headers = { Authorization: `Bearer ${getPassword() || ''}` };
+    const root = resolveRoot();
+    const pw = getPassword() || '';
+    const headers = { Authorization: `Bearer ${pw}`, 'X-App-Password': pw };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     let res;
     try {
       res = await fetch(`${root}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
     } catch {
-      throw new ApiError('Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.', 0);
+      throw new ApiError('Không kết nối được máy chủ. Kiểm tra địa chỉ Backend Railway hoặc mạng.', 0);
     }
     if (res.status === 204) return null;
     let data = null;
-    try { data = await res.json(); } catch { /* empty body */ }
-    if (!res.ok) throw new ApiError((data && data.error) || `Lỗi máy chủ (${res.status})`, res.status);
+    try { data = await res.json(); } catch { /* non-JSON body */ }
+    if (!res.ok) {
+      if (!data && !root) {
+        throw new ApiError('Chưa cấu hình địa chỉ máy chủ Backend (Railway). Điền vào config.js hoặc mục Máy chủ API bên dưới.', res.status);
+      }
+      throw new ApiError((data && data.error) || `Lỗi máy chủ (${res.status})`, res.status);
+    }
+    if (data === null) {
+      throw new ApiError('Phản hồi không phải JSON – kiểm tra lại địa chỉ máy chủ Backend (Railway).', 502);
+    }
     return data;
   }
 
@@ -35,5 +45,6 @@ export function createApi({ baseUrl = '', getPassword, fetch = globalThis.fetch.
     updateNote: (id, n) => request(`/api/notes/${id}`, { method: 'PUT', body: n }),
     deleteNote: (id) => request(`/api/notes/${id}`, { method: 'DELETE' }),
     search: (q) => request(`/api/search?q=${encodeURIComponent(q)}`),
+    zaloTick: () => request('/api/zalo/tick', { method: 'POST' }),
   };
 }

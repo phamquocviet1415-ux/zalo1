@@ -1,5 +1,14 @@
 <IfModule mod_rewrite.c>
   RewriteEngine On
+
+  # Chuyển header Authorization vào PHP (phòng trường hợp PHP-FPM/FastCGI ẩn đi)
+  RewriteCond %{HTTP:Authorization} .
+  RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+  # Định tuyến các request /api/* vào api/index.php trên InfinityFree
+  RewriteRule ^api/(.*)$ api/index.php?_route=/$1 [QSA,L]
+
+  # SPA fallback cho giao diện React
   RewriteCond %{REQUEST_FILENAME} !-f
   RewriteCond %{REQUEST_FILENAME} !-d
   RewriteRule ^ index.html [L]

@@ -2,7 +2,7 @@
 # Build frontend và tải lên InfinityFree qua FTP (ftpupload.net).
 # Biến môi trường bắt buộc:
 #   VITE_API_URL   URL backend trên Railway, ví dụ https://zalo-assistant.up.railway.app
-#   INF_FREE_USER  FTP Username trên InfinityFree (ví dụ if0_43432861)
+#   INF_FREE_USER  FTP Username trên InfinityFree (ví dụ if0_xxxxxxx)
 #   INF_FREE_PASS  FTP Password (mật khẩu tài khoản hosting)
 # Tùy chọn:
 #   INF_FREE_HOST  mặc định ftpupload.net
