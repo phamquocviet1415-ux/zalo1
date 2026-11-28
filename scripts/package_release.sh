@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Đóng gói toàn bộ ứng dụng thành file zalo-infinityfree-package.zip sẵn sàng tải về máy Windows.
+# Đóng gói toàn bộ ứng dụng thành file release/zalo-infinityfree-package.zip sẵn sàng tải về máy Windows.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUT_ZIP="${1:-$ROOT/zalo-infinityfree-package.zip}"
+mkdir -p "$ROOT/release"
+OUT_ZIP="${1:-$ROOT/release/zalo-infinityfree-package.zip}"
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 
@@ -18,7 +19,7 @@ cp "$ROOT/infinityfree/api/.htaccess" "$STAGE/htdocs/api/.htaccess"
 cp "$ROOT/infinityfree/api/index.php" "$STAGE/htdocs/api/index.php"
 cp "$ROOT/infinityfree/api/config.example.php" "$STAGE/htdocs/api/config.php"
 
-# 2. database/schema.sql (Import vào phpMyAdmin trên InfinityFree)
+# 2. database/schema.sql (Dự phòng import thủ công vào phpMyAdmin)
 cp "$ROOT/database/schema.sql" "$STAGE/database/schema.sql"
 
 # 3. backend-railway/ (Tùy chọn khi muốn chạy nhắc hẹn ngầm 24/7 trên Railway)
@@ -27,27 +28,18 @@ rsync -a --exclude='node_modules' --exclude='.env' --exclude='coverage' "$ROOT/b
 # 4. Hướng dẫn ngắn gọn dễ làm trên Windows
 cat > "$STAGE/HUONG_DAN_INFINITYFREE.txt" <<'EOF'
 ===============================================================================
-HƯỚNG DẪN ĐƯA APP & DATABASE LÊN INFINITYFREE (3 BƯỚC)
+HƯỚNG DẪN ĐƯA APP & DATABASE LÊN INFINITYFREE (CHỈ 2 BƯỚC BẮT BUỘC)
 ===============================================================================
 
 Cấu trúc thư mục sau khi giải nén:
   - htdocs/             : Toàn bộ code Web + PHP API để up lên InfinityFree
-  - database/schema.sql : File tạo bảng MySQL (appointments, notes)
+  - database/schema.sql : File tạo bảng MySQL (dự phòng nếu muốn import tay)
   - backend-railway/    : (Tùy chọn) Backend Node.js chạy 24/7 trên Railway
 
 -------------------------------------------------------------------------------
-BƯỚC 1: NẠP DATABASE LÊN INFINITYFREE (phpMyAdmin)
+BƯỚC 1: ĐIỀN THÔNG TIN KẾT NỐI TRƯỚC KHI UPLOAD
 -------------------------------------------------------------------------------
-1. Đăng nhập trang quản trị InfinityFree -> mục "MySQL Databases".
-2. Bấm "phpMyAdmin" cạnh database của bạn (ví dụ: if0_xxxxxxx_kha).
-3. Chọn thẻ "Import" -> bấm "Choose File" -> chọn file:
-     database/schema.sql
-4. Bấm nút "Import" (hoặc "Go") ở cuối trang -> báo xanh là xong.
-
--------------------------------------------------------------------------------
-BƯỚC 2: ĐIỀN THÔNG TIN KẾT NỐI TRƯỚC KHI UPLOAD
--------------------------------------------------------------------------------
-Mở file `htdocs/api/config.php` bằng Notepad và sửa các dòng:
+Mở file `htdocs\api\config.php` bằng Notepad và điền các dòng:
   - 'db_host'        => Hostname MySQL của InfinityFree (vd: sql308.infinityfree.com)
   - 'db_name'        => Tên database (vd: if0_xxxxxxx_kha)
   - 'db_user'        => Username MySQL (vd: if0_xxxxxxx)
@@ -55,39 +47,40 @@ Mở file `htdocs/api/config.php` bằng Notepad và sửa các dòng:
   - 'app_password'   => Tự đặt mật khẩu để đăng nhập vào web (vd: 123456abc)
   - 'zalo_bot_token' => Token lấy từ https://bot.zaloplatforms.com
 
-Lưu file `htdocs/api/config.php` lại.
+Lưu file `htdocs\api\config.php` lại (không cần sửa `htdocs\config.js`!).
 
 -------------------------------------------------------------------------------
-BƯỚC 3: UPLOAD LÊN INFINITYFREE
+BƯỚC 2: UPLOAD LÊN INFINITYFREE
 -------------------------------------------------------------------------------
-1. Mở File Manager của InfinityFree (hoặc dùng FileZilla kết nối ftpupload.net).
+1. Mở File Manager của InfinityFree (hoặc FileZilla kết nối ftpupload.net).
 2. Đi vào thư mục `htdocs/` trên hosting (xóa file index2.html mặc định nếu có).
-3. Upload TOÀN BỘ các file và thư mục BÊN TRONG thư mục `htdocs/` của gói này lên:
-     - .htaccess        (quan trọng: nhớ upload cả file có dấu chấm này)
-     - config.js
-     - icon.svg
-     - index.html
-     - thư mục assets/
-     - thư mục api/     (bên trong có .htaccess, config.php, index.php)
-4. Mở địa chỉ web InfinityFree trên điện thoại -> nhập mật khẩu `app_password`
-   đã đặt ở Bước 2 để dùng ngay!
+3. Upload TOÀN BỘ các file và thư mục BÊN TRONG `htdocs\` lên sao cho cấu trúc
+   trên hosting đúng như sau:
+     htdocs/
+       ├── index.html
+       ├── config.js
+       ├── icon.svg
+       ├── .htaccess
+       ├── assets/
+       │     ├── index-....js
+       │     └── index-....css
+       └── api/
+             ├── index.php
+             ├── config.php
+             └── .htaccess
+
+4. Mở địa chỉ web InfinityFree trên điện thoại/máy tính -> nhập `app_password`
+   đã đặt ở Bước 1!
+   * Lưu ý: Ngay lần đăng nhập đầu tiên, `api/index.php` sẽ TỰ ĐỘNG tạo 2 bảng
+     `appointments` và `notes` trong MySQL cho bạn (hoặc bạn có thể import thủ
+     công file `database/schema.sql` trong phpMyAdmin đều được).
 
 -------------------------------------------------------------------------------
 LẤY CHAT ID ĐỂ BOT ZALO NHẮN TIN CHO BẠN
 -------------------------------------------------------------------------------
-1. Mở Zalo trên điện thoại, nhắn chữ `id` cho Bot của bạn, rồi mở trang web của bạn.
+1. Mở Zalo trên điện thoại, nhắn chữ `id` cho Bot của bạn, rồi mở trang web.
 2. Bot sẽ trả lời: `Chat ID của bạn: <một dãy số>`.
-3. Điền dãy số đó vào dòng `'zalo_owner_chat_id'` trong `htdocs/api/config.php` trên hosting.
-
-LƯU Ý QUAN TRỌNG VỀ GIỚI HẠN GÓI MIỄN PHÍ INFINITYFREE:
-- Gói miễn phí của InfinityFree đã tắt tính năng Cron Job chạy ngầm và bật lớp
-  chặn JavaScript (`aes.js`) đối với mọi webhook gọi từ bên ngoài vào.
-- Vì vậy nếu CHỈ dùng InfinityFree: Web Lịch hẹn / Ghi chú / Tra cứu + MySQL
-  hoạt động đầy đủ, nhưng Bot Zalo chỉ quét nhắc hẹn và trả lời tin nhắn trong
-  lúc bạn đang mở trang web trên trình duyệt.
-- Nếu bạn muốn Bot Zalo tự nhắc việc & trả lời tin nhắn 24/7 kể cả khi tắt máy:
-  hãy chạy thêm thư mục `backend-railway/` trên Railway (xem README.md) rồi điền
-  địa chỉ Railway vào file `htdocs/config.js`.
+3. Điền dãy số đó vào `'zalo_owner_chat_id'` trong `htdocs/api/config.php`.
 ===============================================================================
 EOF
 

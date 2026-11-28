@@ -1,9 +1,37 @@
 <?php
-declare(strict_types=1);
+ob_start();
 
-header('Content-Type: application/json; charset=utf-8');
+// ---- Core output & error handlers (compatible with PHP 7.4 - 8.4) -----------
+
+function json_out(int $status, $payload): void {
+    while (ob_get_level() > 0) {
+        ob_end_clean();
+    }
+    http_response_code($status);
+    header('Content-Type: application/json; charset=utf-8');
+    if ($status !== 204) {
+        echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    }
+    exit;
+}
+
+set_exception_handler(function (Throwable $e): void {
+    json_out(500, ['error' => 'Lỗi máy chủ PHP: ' . $e->getMessage()]);
+});
+
+register_shutdown_function(function (): void {
+    $err = error_get_last();
+    if ($err && in_array($err['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR], true)) {
+        $file = basename((string)($err['file'] ?? 'php'));
+        $line = (int)($err['line'] ?? 0);
+        json_out(500, ['error' => "Lỗi cú pháp PHP trong {$file} (dòng {$line}): " . ($err['message'] ?? '')]);
+    }
+});
 
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'OPTIONS') {
+    while (ob_get_level() > 0) {
+        ob_end_clean();
+    }
     header('Access-Control-Allow-Origin: *');
     header('Access-Control-Allow-Headers: Content-Type, Authorization, X-App-Password, X-Bot-Api-Secret-Token');
     header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
@@ -11,22 +39,98 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'OPTIONS') {
     exit;
 }
 
+function starts_with_str(string $haystack, string $needle): bool {
+    return $needle === '' || strpos($haystack, $needle) === 0;
+}
+
+function contains_str(string $haystack, string $needle): bool {
+    return $needle === '' || strpos($haystack, $needle) !== false;
+}
+
 $configPath = __DIR__ . '/config.php';
 if (!is_file($configPath)) {
-    json_out(503, ['error' => 'Chưa có file api/config.php trên hosting']);
+    json_out(503, ['error' => 'Chưa có file api/config.php trên hosting. Hãy kiểm tra thư mục htdocs/api/.']);
 }
-$config = require $configPath;
-$tzName = $config['timezone'] ?? 'Asia/Ho_Chi_Minh';
+try {
+    $config = require $configPath;
+} catch (Throwable $e) {
+    json_out(500, ['error' => 'Lỗi cú pháp trong api/config.php (dòng ' . $e->getLine() . '): ' . $e->getMessage()]);
+}
+if (!is_array($config)) {
+    json_out(500, ['error' => 'File api/config.php không hợp lệ (phải có câu lệnh return [ ... ];)']);
+}
+$tzName = (string)($config['timezone'] ?? 'Asia/Ho_Chi_Minh');
 
-// ---- Helpers ----------------------------------------------------------------
+// ---- Database & schema helpers ----------------------------------------------
 
-function json_out(int $status, mixed $payload): never {
-    http_response_code($status);
-    if ($status !== 204) {
-        echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+function db(array $cfg): PDO {
+    static $pdo = null;
+    if ($pdo !== null) {
+        return $pdo;
     }
-    exit;
+    $host = trim((string)($cfg['db_host'] ?? ''));
+    $name = trim((string)($cfg['db_name'] ?? ''));
+    $user = trim((string)($cfg['db_user'] ?? ''));
+    $pass = (string)($cfg['db_pass'] ?? '');
+    if (
+        $host === '' || starts_with_str($host, 'DIEN_') ||
+        $name === '' || starts_with_str($name, 'DIEN_') ||
+        $user === '' || starts_with_str($user, 'DIEN_') ||
+        starts_with_str($pass, 'DIEN_')
+    ) {
+        json_out(503, ['error' => 'Chưa điền thông tin MySQL (db_host, db_name, db_user, db_pass) trong file htdocs/api/config.php']);
+    }
+    $dsn = sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $host, (int)($cfg['db_port'] ?? 3306), $name);
+    try {
+        $pdo = new PDO($dsn, $user, $pass, [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        ]);
+        $pdo->exec("SET time_zone = '+00:00'");
+        return $pdo;
+    } catch (PDOException $e) {
+        $code = (int)($e->errorInfo[1] ?? $e->getCode());
+        if ($code === 1045) {
+            json_out(500, ['error' => 'Sai MySQL Username hoặc Password trong file htdocs/api/config.php']);
+        }
+        if ($code === 1044 || $code === 1049) {
+            json_out(500, ['error' => "Không tìm thấy database '{$name}'. Kiểm tra lại db_name trong htdocs/api/config.php"]);
+        }
+        if ($code === 2002) {
+            json_out(500, ['error' => "Không kết nối được MySQL Host '{$host}'. Kiểm tra lại db_host trong htdocs/api/config.php"]);
+        }
+        json_out(500, ['error' => 'Không kết nối được MySQL. Kiểm tra lại thông tin trong htdocs/api/config.php']);
+    }
 }
+
+function ensure_schema(PDO $pdo): void {
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS `appointments` (
+          `id` INT NOT NULL AUTO_INCREMENT,
+          `title` VARCHAR(255) NOT NULL,
+          `starts_at` DATETIME NOT NULL,
+          `location` VARCHAR(255) DEFAULT NULL,
+          `notes` TEXT DEFAULT NULL,
+          `remind_minutes` INT NOT NULL DEFAULT 30,
+          `reminded_at` DATETIME DEFAULT NULL,
+          `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (`id`),
+          KEY `idx_starts_at` (`starts_at`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS `notes` (
+          `id` INT NOT NULL AUTO_INCREMENT,
+          `title` VARCHAR(255) NOT NULL,
+          `content` TEXT DEFAULT NULL,
+          `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          PRIMARY KEY (`id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
+}
+
+// ---- Request & formatting helpers -------------------------------------------
 
 function read_json_body(): array {
     $raw = file_get_contents('php://input');
@@ -40,29 +144,6 @@ function read_json_body(): array {
     return $decoded;
 }
 
-function db(array $cfg): PDO {
-    static $pdo = null;
-    if ($pdo !== null) {
-        return $pdo;
-    }
-    $dsn = sprintf(
-        'mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4',
-        $cfg['db_host'] ?? '127.0.0.1',
-        (int)($cfg['db_port'] ?? 3306),
-        $cfg['db_name'] ?? ''
-    );
-    try {
-        $pdo = new PDO($dsn, (string)($cfg['db_user'] ?? ''), (string)($cfg['db_pass'] ?? ''), [
-            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-        ]);
-        $pdo->exec("SET time_zone = '+00:00'");
-        return $pdo;
-    } catch (Throwable $e) {
-        json_out(500, ['error' => 'Không kết nối được MySQL. Kiểm tra lại thông tin trong api/config.php.']);
-    }
-}
-
 function to_iso(?string $sqlUtc): ?string {
     if ($sqlUtc === null || $sqlUtc === '') {
         return null;
@@ -71,7 +152,7 @@ function to_iso(?string $sqlUtc): ?string {
     return $dt->format('Y-m-d\TH:i:s.000\Z');
 }
 
-function parse_iso(mixed $val, string $field, bool $required = false): ?string {
+function parse_iso($val, string $field, bool $required = false): ?string {
     if ($val === null || $val === '') {
         if ($required) {
             json_out(400, ['error' => "$field là bắt buộc", 'field' => $field]);
@@ -84,8 +165,9 @@ function parse_iso(mixed $val, string $field, bool $required = false): ?string {
     try {
         $dt = new DateTimeImmutable($val);
         return $dt->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
-    } catch (Throwable) {
+    } catch (Throwable $e) {
         json_out(400, ['error' => "$field phải là thời gian ISO 8601", 'field' => $field]);
+        return null;
     }
 }
 
@@ -163,7 +245,7 @@ function strip_vn(string $str): string {
 
 function zalo_call(string $token, string $method, array $payload, int $timeoutSec = 8): ?array {
     $token = trim($token);
-    if ($token === '' || str_starts_with($token, 'DIEN_')) {
+    if ($token === '' || starts_with_str($token, 'DIEN_') || !function_exists('curl_init')) {
         return null;
     }
     $ch = curl_init("https://bot-api.zaloplatforms.com/bot{$token}/{$method}");
@@ -242,8 +324,8 @@ function handle_zalo_update(PDO $pdo, array $cfg, array $update, string $tzName)
     $utc = new DateTimeZone('UTC');
     if (in_array($norm, ['help', '/help', '/start', '?', 'huong dan', 'menu'], true)) {
         $reply = "🤖 Hướng dẫn dùng bot:\n• \"hôm nay\" – lịch hẹn hôm nay\n• \"ngày mai\" – lịch hẹn ngày mai\n• \"lịch\" – lịch 7 ngày tới\n• \"ghi chú\" – 5 ghi chú mới nhất\n• \"tìm <từ khóa>\" – tra cứu\n• \"id\" – xem Chat ID";
-    } elseif (str_contains($norm, 'hom nay') || str_contains($norm, 'ngay mai')) {
-        $offset = str_contains($norm, 'ngay mai') ? 1 : 0;
+    } elseif (contains_str($norm, 'hom nay') || contains_str($norm, 'ngay mai')) {
+        $offset = contains_str($norm, 'ngay mai') ? 1 : 0;
         $label = $offset === 1 ? 'ngày mai' : 'hôm nay';
         $start = (new DateTimeImmutable('today', $tz))->modify("+{$offset} day")->setTimezone($utc)->format('Y-m-d H:i:s');
         $end = (new DateTimeImmutable('today', $tz))->modify('+' . ($offset + 1) . ' day')->setTimezone($utc)->format('Y-m-d H:i:s');
@@ -301,7 +383,7 @@ function handle_zalo_update(PDO $pdo, array $cfg, array $update, string $tzName)
 function run_due_reminders(PDO $pdo, array $cfg, string $tzName): int {
     $owner = trim((string)($cfg['zalo_owner_chat_id'] ?? ''));
     $token = trim((string)($cfg['zalo_bot_token'] ?? ''));
-    if ($owner === '' || $token === '' || str_starts_with($token, 'DIEN_')) {
+    if ($owner === '' || $token === '' || starts_with_str($token, 'DIEN_')) {
         return 0;
     }
     $rows = $pdo->query(
@@ -349,28 +431,31 @@ if ($method === 'POST' && $route === '/zalo/webhook') {
     if ($secret === '' || !hash_equals($secret, $given)) {
         json_out(403, ['message' => 'Unauthorized']);
     }
-    handle_zalo_update(db($config), $config, read_json_body(), $tzName);
+    $pdo = db($config);
+    ensure_schema($pdo);
+    handle_zalo_update($pdo, $config, read_json_body(), $tzName);
     json_out(200, ['message' => 'Success']);
 }
 
 // Password authentication (accepts either Authorization: Bearer or X-App-Password)
 $expectedPw = (string)($config['app_password'] ?? '');
-if ($expectedPw === '' || str_starts_with($expectedPw, 'DIEN_')) {
-    json_out(503, ['error' => 'Chưa đặt app_password trong file api/config.php']);
+if ($expectedPw === '' || starts_with_str($expectedPw, 'DIEN_')) {
+    json_out(503, ['error' => 'Chưa đặt mật khẩu app_password trong file htdocs/api/config.php']);
 }
 $authHeader = (string)($_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '');
-$givenPw = str_starts_with($authHeader, 'Bearer ')
+$givenPw = starts_with_str($authHeader, 'Bearer ')
     ? substr($authHeader, 7)
     : (string)($_SERVER['HTTP_X_APP_PASSWORD'] ?? '');
 if (!hash_equals($expectedPw, $givenPw)) {
     json_out(401, ['error' => 'Sai mật khẩu']);
 }
 
+$pdo = db($config);
+
 if ($method === 'GET' && $route === '/auth/check') {
+    ensure_schema($pdo);
     json_out(200, ['ok' => true]);
 }
-
-$pdo = db($config);
 
 // Appointments
 if ($route === '/appointments' && $method === 'GET') {
@@ -513,7 +598,7 @@ if ($route === '/search' && $method === 'GET') {
 if ($route === '/zalo/tick' && $method === 'POST') {
     $reminded = run_due_reminders($pdo, $config, $tzName);
     $token = trim((string)($config['zalo_bot_token'] ?? ''));
-    if ($token !== '' && !str_starts_with($token, 'DIEN_') && empty($config['zalo_webhook_secret'])) {
+    if ($token !== '' && !starts_with_str($token, 'DIEN_') && empty($config['zalo_webhook_secret'])) {
         $upd = zalo_call($token, 'getUpdates', ['timeout' => '1'], 4);
         if (is_array($upd) && ($upd['ok'] ?? false) === true && isset($upd['result'])) {
             handle_zalo_update($pdo, $config, $upd, $tzName);

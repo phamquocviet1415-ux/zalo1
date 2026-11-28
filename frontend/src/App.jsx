@@ -16,6 +16,10 @@ function presetApiUrl() {
   return String(fromWindow || import.meta.env.VITE_API_URL || '').trim();
 }
 
+function isPhpApiEnabled() {
+  return Boolean(typeof window !== 'undefined' && window.ZALO_APP_CONFIG && window.ZALO_APP_CONFIG.USE_PHP_API);
+}
+
 function currentApiUrl() {
   return presetApiUrl() || localStorage.getItem(API_URL_STORAGE_KEY) || '';
 }
@@ -38,7 +42,12 @@ export default function App({ fetchImpl }) {
   const [toast, setToast] = useState('');
 
   const api = useMemo(
-    () => createApi({ getBaseUrl: currentApiUrl, getPassword: () => localStorage.getItem(STORAGE_KEY), ...(fetchImpl ? { fetch: fetchImpl } : {}) }),
+    () => createApi({
+      getBaseUrl: currentApiUrl,
+      getPhpMode: isPhpApiEnabled,
+      getPassword: () => localStorage.getItem(STORAGE_KEY),
+      ...(fetchImpl ? { fetch: fetchImpl } : {}),
+    }),
     [fetchImpl],
   );
 
@@ -89,6 +98,7 @@ export default function App({ fetchImpl }) {
   async function handleLogin(candidate, customApiUrl = '') {
     localStorage.setItem(STORAGE_KEY, candidate);
     if (customApiUrl) localStorage.setItem(API_URL_STORAGE_KEY, customApiUrl);
+    else if (isPhpApiEnabled()) localStorage.removeItem(API_URL_STORAGE_KEY);
     try {
       await api.checkAuth();
       setLoading(true);
@@ -132,6 +142,7 @@ export default function App({ fetchImpl }) {
       <LoginScreen
         initialApiUrl={localStorage.getItem(API_URL_STORAGE_KEY) || ''}
         hasPresetApiUrl={Boolean(presetApiUrl())}
+        isPhpMode={isPhpApiEnabled()}
         onSubmit={handleLogin}
       />
     );

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-export default function LoginScreen({ initialApiUrl = '', hasPresetApiUrl = false, onSubmit }) {
+export default function LoginScreen({ initialApiUrl = '', hasPresetApiUrl = false, isPhpMode = false, onSubmit }) {
   const [password, setPassword] = useState('');
   const [apiUrl, setApiUrl] = useState(initialApiUrl);
   const [showServer, setShowServer] = useState(false);
@@ -16,7 +16,7 @@ export default function LoginScreen({ initialApiUrl = '', hasPresetApiUrl = fals
       await onSubmit(password, apiUrl.trim());
     } catch (err) {
       setError(err.message);
-      if (err.status === 0 || err.status === 404 || err.status === 502) setShowServer(true);
+      if (!isPhpMode && (err.status === 0 || err.status === 404 || err.status === 502)) setShowServer(true);
       setBusy(false);
     }
   }
@@ -42,7 +42,7 @@ export default function LoginScreen({ initialApiUrl = '', hasPresetApiUrl = fals
 
           {showServer ? (
             <label className="field" style={{ marginTop: 12 }}>
-              <span>Máy chủ API <em>(Railway URL)</em></span>
+              <span>Máy chủ API ngoài <em>(tùy chọn – để trống nếu chạy trên InfinityFree)</em></span>
               <input
                 id="login-api-url"
                 type="url"
@@ -52,10 +52,10 @@ export default function LoginScreen({ initialApiUrl = '', hasPresetApiUrl = fals
               />
             </label>
           ) : (
-            !hasPresetApiUrl && (
+            !hasPresetApiUrl && !isPhpMode && (
               <p className="hint" style={{ marginTop: 10 }}>
                 <button type="button" id="toggle-server" className="link-button" onClick={() => setShowServer(true)}>
-                  Cấu hình địa chỉ máy chủ API
+                  Cấu hình máy chủ API ngoài
                 </button>
               </p>
             )
